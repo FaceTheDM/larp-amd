@@ -120,6 +120,14 @@ Gate: improved p95/p99 frame times or startup throughput without slower streamin
 
 ## Deferred work
 
+### Visual bug report: pixelated lighting with forced ultrawide (2026-12-09)
+
+- User reports forcing **5440x1440** ultrawide and seeing pixelated lighting. The attached indoor scene shows coarse, block-shaped shading on the blue door and speckled lighting across the door, adjacent walls, and character. This is a reported rendering defect; its cause is unconfirmed.
+- The original release runtime's settings file read when recording this report says **5120x1440**, DLSS Balanced, DLSS 2x frame generation, Reflex on, and full texture detail. Preserve the user's reported 5440x1440 separately: the effective output and internal rendering resolutions at screenshot time have not been verified.
+- Session context: original runtime `D:\GTA6\runtime\amd-4.6.1`, packaged release `amd-4.6.1` / `42f2cf5`, RTX 4090. The NVIDIA shader-heap profile was verified at 2048 MiB before this launch. This is not yet a reproduction on the development executable or evidence of a regression from its optimizations.
+- Local evidence is preserved outside Git at `D:\GTA6\larp-amd-development\captures\2026-12-09-ultrawide-lighting\lighting.png`, with `reported-session-settings.ini` copied at report time. That settings snapshot is not proof of the active resolution at screenshot time.
+- On resuming visual validation, reproduce the same scene and camera in the release baseline and development build; confirm actual output dimensions, then compare console-default output against forced ultrawide. Isolate DLSS upscaling and frame generation one at a time. Inspect lighting/render-target dimensions and sampling only after these comparisons establish the trigger. No fix or causal attribution is claimed, and this note does not resume the paused implementation.
+
 - Expand RAM/PSO retention only if first-use stalls remain and measured commit headroom supports it. Current code already retains previously drawn pipelines.
 - Consider local CPU-specific compiler tuning only after profiling shows meaningful layer CPU cost. Keep portable builds as the default and separate generated artifacts.
 - GPU shader rewrites, relaxed synchronization and copy-queue changes require evidence from traces and image validation. The existing implementation already has asynchronous copies and batching.
