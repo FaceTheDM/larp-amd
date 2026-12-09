@@ -15,6 +15,11 @@ if ($dev.worker_budget -notin 'balanced', 'off') { throw 'worker_budget is balan
 foreach ($key in 'pipeline_play_workers', 'storage_play_workers') {
     if ($dev[$key] -notmatch '^(auto|[1-9]|[12][0-9]|3[0-2])$') { throw "$key is auto or 1..32" }
 }
+if ($env:LARPDEV_FOUR_WORKERS -eq '1') {
+    # One-run comparison against the normal balanced profile on the 13900K.
+    $dev.worker_budget = 'balanced'
+    $dev.pipeline_play_workers = '4'
+}
 $env:LARP_ROOT_SIGNATURE_CACHE = if ($dev.root_signature_cache -eq 'on') { '1' } else { '0' }
 $env:LARP_WORKER_BUDGET = $dev.worker_budget
 if ($dev.pipeline_play_workers -ne 'auto') { $env:LARP_PIPELINE_PLAY_WORKERS = $dev.pipeline_play_workers }

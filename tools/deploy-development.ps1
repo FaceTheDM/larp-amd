@@ -27,6 +27,7 @@ if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
 Copy-Item -LiteralPath $binary -Destination (Join-Path $runtime 'bin\larp.exe') -Force
 Copy-Item -Path (Join-Path $shaders '*') -Destination (Join-Path $runtime 'bin\shader-replace') -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'development-tuning.ps1') -Destination (Join-Path $runtime 'bin\development-tuning.ps1') -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'series-x-four-workers.cmd') -Destination $runtime -Force
 [IO.File]::WriteAllText($launch, $text, (New-Object System.Text.UTF8Encoding($false)))
 $ini = Join-Path $runtime 'development.ini'
 if (-not (Test-Path -LiteralPath $ini)) {

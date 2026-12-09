@@ -86,3 +86,6 @@ run-specific pipeline cache identities, so their pipelines may rebuild each run.
 
 Automated build, unit and synthetic D3D12 checks are recorded in README.md in
 this folder. They do not establish gameplay performance or long-session stability.
+### Four-worker comparison on the i9-13900K
+
+Use `series-x.cmd` in the development runtime for the balanced baseline and `series-x-four-workers.cmd` for a single run with at most four gameplay pipeline workers. Both use the same development executable, cache and saves. The alternate shortcut overrides the gameplay pipeline limit for that launch only. Keep Pipeline wait at Full in both runs and select the same 2560x1440 output, DLSS settings, scene and route. Repeat with the order reversed after warming the cache. Fewer concurrent compiles may leave more CPU time for frame preparation, but could increase waits for unfinished pipelines. Compare both the displayed-frame pacing and pipeline waits. Five-second FPS summaries alone cannot measure a true 1% low.
