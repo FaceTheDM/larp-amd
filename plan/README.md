@@ -118,6 +118,15 @@ Priority: investigate CPU contention and frame-time spikes.
 
 Gate: improved p95/p99 frame times or startup throughput without slower streaming, audio issues or longer critical pipeline waits.
 
+## Development launcher changes proposed from gameplay logs
+
+The first deliverable is a run summary and a repeatable pipeline-wait comparison. The release recorded waits of up to 1.15 seconds for non-lasting graphics pipelines with the wait set to full. At 2560x1440 the truck scene later produced 28.4 game FPS and 56.8 displayed FPS with DLSS 2x. These measurements describe different symptoms and need different success criteria.
+
+1. **Show what actually ran.** Extend the development copy of the existing launcher GUI through a versioned change installed by `tools/deploy-development.ps1`. Capture each run outside Git with its build identity and effective settings. Read the startup resolution from `play.log`, label any pending next-start resolution separately, and read frame output from `play.log.err` during play. The launcher merges stderr into `play.log` on exit. Handle that transition without counting samples twice. Show timestamped game FPS, displayed FPS and the longest logged pipeline wait. Mark intervals with missing data as unavailable. Validate parsing against both recorded resolutions, then launch twice through the development GUI and verify each run retains its own summary.
+2. **Test the existing 8 ms control first.** Reuse **Problems → Pipeline wait** and its existing `options.ini` key. At 2560x1440, compare full and 8 ms on the same route with the same build, DLSS settings, worker budget and comparable starting caches. Repeat in reverse order to check cache warming. Count long waits and visible hitches, compare displayed-frame pacing, and inspect for missing draws when a pipeline finishes late. Keep 8 ms as an opt-in choice until repeated runs show a worthwhile tradeoff.
+3. **Investigate sustained low FPS separately.** Expose the existing `development.ini` gameplay worker budget in the GUI through the existing tuning script. Compare balanced and off at a fixed pipeline wait. Record real FPS, draw count and CPU/GPU timing for the same scene. Record system commit headroom and game private bytes alongside them. Require a repeatable improvement in real frame times before changing a default.
+4. **Keep ultrawide in the visual checks.** Compare the same deck railing and shirt-shadow edge at 2560x1440 and 5120x1440. Hold the camera and lighting steady while toggling frame generation separately. The block pattern appeared at 16:9 and became less visible after moving. Record scene and camera position with each capture before attributing it to a launcher setting.
+
 ## Deferred work
 
 ### Visual bug report: pixelated lighting with forced ultrawide (2026-12-09)
