@@ -29,6 +29,9 @@ storage_play_workers = 6
         try { . $helper } catch { $rejected = $true }
         if (-not $rejected) { throw "Invalid development setting was accepted: $bad" }
     }
+    Set-Content -LiteralPath (Join-Path $scratch 'development.ini') -Value 'frame_pacing = uncap' -Encoding ascii
+    . $helper
+    if ($env:LARP_FRAME_RATE -ne 'uncap') { throw 'Uncapped frame pacing did not apply.' }
     Write-Output 'Development tuning: defaults, rollback, explicit limits and invalid settings passed.'
 } finally {
     # Delete only the single test-owned file, then its empty directory.

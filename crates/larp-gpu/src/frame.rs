@@ -54,6 +54,11 @@ fn clock() -> std::sync::MutexGuard<'static, Option<Clock>> {
     CLOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+pub(crate) fn uncapped() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_FRAME_RATE").is_ok_and(|v| v.trim() == "uncap"))
+}
+
 /// Device method: a frame every `length` microseconds. The period is how
 /// many intervals a frame may take to reach the display (pipeline depth),
 /// not part of the rate.
@@ -69,6 +74,9 @@ pub(crate) extern "system" fn set_interval(
         us => Duration::from_micros(u64::from(us)),
     };
     tracing::info!(?interval, "frame interval: asked by the title");
+    if uncapped() {
+        tracing::info!("frame pacing: uncapped, frame events are immediately available");
+    }
     // A new interval starts from now, after the last tick handed out.
     let first = LAST
         .iter()
@@ -85,6 +93,9 @@ pub(crate) extern "system" fn set_interval(
 
 /// The clock's interval now (a sixtieth before the title set one).
 fn clock_interval() -> Duration {
+    if uncapped() {
+        return Duration::ZERO;
+    }
     clock().as_ref().map_or(SIXTIETH, |c| c.interval)
 }
 
@@ -116,6 +127,9 @@ fn last(kind: u32) -> &'static AtomicU64 {
 /// on (an event happens once per tick: a wait woken a little early must not
 /// let the next one end on the same tick), and how long until it.
 fn next_tick(kind: u32) -> (u64, Duration) {
+    if uncapped() {
+        return (last(kind).fetch_add(1, Ordering::Relaxed) + 1, Duration::ZERO);
+    }
     let mut clock = clock();
     let c = clock.get_or_insert_with(|| Clock {
         start: Instant::now(),

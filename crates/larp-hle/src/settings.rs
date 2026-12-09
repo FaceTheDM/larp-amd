@@ -210,6 +210,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
     let var = s.env?;
     let text = std::env::var(var).ok()?;
     let value = match s.target {
+        Target::Field { .. } if var == "LARP_FRAME_RATE" && text.trim() == "uncap" => Some(0.0),
         Target::UpscalerScale => text
             .trim()
             .parse::<f64>()

@@ -208,6 +208,7 @@ static FACTORY_FUNCTIONS: Table<32> = {
 /// A display mode as the console lists it: size, refresh rate (numerator,
 /// denominator), format, scanline order, scaling, flags.
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct Mode {
     width: u32,
     height: u32,
@@ -248,14 +249,16 @@ extern "system" fn modes(
     let Some(count) = (unsafe { count.as_mut() }) else {
         return E_INVALIDARG;
     };
+    let needed = if crate::frame::uncapped() { 2 } else { 1 };
     if out.is_null() {
-        *count = 1;
+        *count = needed;
         return S_OK;
     }
-    if *count < 1 {
+    if *count < needed {
+        *count = needed;
         return MORE_DATA;
     }
-    *count = 1;
+    *count = needed;
     let (width, height) = display_size();
     let mode = Mode {
         width,
@@ -268,6 +271,10 @@ extern "system" fn modes(
     };
     // SAFETY: checked non-null; room for `count` >= 1 modes.
     unsafe { out.write(mode) };
+    if needed == 2 {
+        // SAFETY: the caller supplied room for both advertised modes.
+        unsafe { out.add(1).write(Mode { refresh: [120, 1], ..mode }) };
+    }
     S_OK
 }
 
