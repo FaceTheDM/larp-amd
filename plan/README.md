@@ -1,6 +1,34 @@
 # RTX 4090 / Series X optimization plan
 
-Prepared 2026-12-09. Status: isolated workspace prepared; optimization implementation has not started.
+Prepared 2026-12-09. Status: **paused at the user's request**. Optimization implementation is present in the isolated development copy. The user authorized implementation without game files; gameplay and performance gates below remain deferred to user testing, not treated as passed.
+
+## Implementation and handoff
+
+- NVIDIA sampler ordering/cache identity: adapted from upstream PR 923, commit `dd862d625b38b9cfc63316296a6b4aae8f33c0bb`. Partial priming failures also use run-specific identities.
+- Bytecode hashing: pipeline cache naming now borrows the owned translation bytes directly; temporary DXIL copies are removed.
+- Root signatures: complete logical-layout keys, device separation, single-flight creation, bounded retention (4096 entries), retryable failures, and a runtime rollback switch. Serialization output remains unchanged.
+- Worker budgets: shared startup/gameplay phase, configurable per-pool gameplay concurrency, full pools during explicit loading waits, retained parked workers, and original scheduling available with the switch off. The existing P-core placement is preserved.
+- Deployment: `tools/deploy-development.ps1` installs the built executable/shaders into the development runtime only. `development.ini` switches are read after inherited variables are cleared by the package launcher.
+- Baseline: the unchanged release runtime was copied to `D:\GTA6\larp-amd-development\baselines\release\amd-4.6.1` before deployment.
+- User test instructions: [TESTING.md](TESTING.md).
+
+### Checkpoint at pause
+
+- Workspace/test compilation passed with Rust 1.98.1 MSVC.
+- Release executable built and deployed, with matching replacement shaders, only into the development runtime.
+- Full release library suite: **325 passed, 21 ignored** across 10 suites.
+- Two explicitly selected synthetic hardware tests passed on this machine: cached root-signature creation/serialization and NVIDIA sampler priming/cache identities. They use no game files and do not establish rendering correctness in the game.
+- Development tuning parser checks passed for defaults, rollback switches, explicit worker counts and invalid settings.
+- Original source remained clean at `8515607`; the original executable retained SHA256 `E7AB16BAD00FA1D0FF2BF1DBC822E602428E3FDBC313C6C684C4C787F8324130`.
+- No build/test process was running when the user requested the pause. No gameplay or FPS improvement is claimed.
+- Existing upstream translation-manifest/source-key and unused-code warnings remain. The corpus-dependent manifest check requires local game-derived inputs; it was not run.
+
+### Resume checklist
+
+1. Read this checkpoint and check the development branch for any user changes.
+2. The deployed executable currently reports `amd-4.6.1-55-g0efe66a-dirty`, the identity captured during compilation. A final descriptive build label was planned but not built before the pause. The build helper now supports `-Version series-x-dev-1`.
+3. If finishing the handoff, run that named release build, redeploy with `tools/deploy-development.ps1`, and verify the executable/version and refreshed BUILD.txt source metadata. The deployed code already includes the optimization changes; the outstanding step is final build identification/handoff verification.
+4. Keep all work inside the development copy. Gameplay, repeated-launch visual checks, frame-time comparisons and soak testing remain for the user when game files are available.
 
 ## Workspace
 

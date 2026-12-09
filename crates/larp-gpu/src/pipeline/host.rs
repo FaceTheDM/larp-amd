@@ -622,6 +622,8 @@ impl HostPipeline {
         let mut ranges: Vec<Box<D3D12_DESCRIPTOR_RANGE1>> = Vec::new();
         let mut samplers = Vec::new();
         let mut bound = Vec::new();
+        // Where the driver keeps the static samplers (`super::samplers`).
+        let mut places = Vec::new();
         for &(shader, visibility, quad) in &stages {
             let translated = translation(shader, quad)?;
             let t = &translated.host;
@@ -729,6 +731,7 @@ impl HostPipeline {
                     });
                 }
             }
+            places.extend(super::samplers::places(&host.device, &t.static_samplers));
             for (n, s) in t.static_samplers.iter().enumerate() {
                 samplers.push(D3D12_STATIC_SAMPLER_DESC {
                     Filter: D3D12_FILTER(s.filter as i32),
@@ -748,12 +751,21 @@ impl HostPipeline {
             }
             bound.push(stage);
         }
-        let (root, root_blob) = match root_signature(&host.device, &params, &samplers, compute.is_some()) {
+        let (root, root_bytes) = match super::root_cache::get(&host.device, &params, &samplers, compute.is_some(), || {
+            root_signature(&host.device, &params, &samplers, compute.is_some())
+        }) {
             Ok(root) => root,
             Err(e) => {
                 tracing::warn!(error = %e, ?shaders, "host root signature: refused");
                 return None;
             }
+        };
+        // Only names the cached blobs from here on.
+        let mut salted_root = Vec::new();
+        let root_blob: &[u8] = if places.is_empty() { &root_bytes } else {
+            salted_root.extend_from_slice(&root_bytes);
+            salted_root.extend(places);
+            &salted_root
         };
         let code = |i: usize| {
             stages.get(i).and_then(|&(s, _, quad)| translation(s, quad)).map_or(
@@ -764,6 +776,12 @@ impl HostPipeline {
                 },
             )
         };
+        // Borrow each translation's owned bytes directly when hashing a PSO.
+        // No temporary bytecode vectors, and no inferred lifetime from raw pointers.
+        let bytes = |i: usize| -> &[u8] {
+            stages.get(i).and_then(|&(s, _, quad)| translation(s, quad))
+                .map_or(&[], |t| t.host.dxil.as_slice())
+        };
         if compute.is_some() {
             let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
                 // SAFETY: a borrowed pointer the description never releases.
@@ -771,7 +789,7 @@ impl HostPipeline {
                 CS: code(0),
                 ..Default::default()
             };
-            let name = super::blobs::name("compute", &root_blob, &[&code_bytes(&code(0))], "");
+            let name = super::blobs::name("compute", root_blob, &[bytes(0)], "");
             // Before the host compiles it: a crash in the driver's compiler
             // leaves this line without the "made" line after it.
             tracing::trace!(?shaders, "host pipeline: creating");
@@ -838,7 +856,7 @@ impl HostPipeline {
             let name = super::blobs::name(
                 "mesh triangles",
                 &root_blob,
-                &[&code_bytes(&code(0)), &code_bytes(&code(1))],
+                &[bytes(0), bytes(1)],
                 &state,
             );
             // Before the host compiles it: a crash in the driver's compiler
@@ -925,13 +943,13 @@ impl HostPipeline {
             Some(gs) => super::blobs::name(
                 "graphics rectangles",
                 &root_blob,
-                &[&code_bytes(&code(0)), &code_bytes(&code(1)), &gs[..]],
+                &[bytes(0), bytes(1), &gs[..]],
                 &state,
             ),
             None => super::blobs::name(
                 "graphics",
                 &root_blob,
-                &[&code_bytes(&code(0)), &code_bytes(&code(1))],
+                &[bytes(0), bytes(1)],
                 &state,
             ),
         };
@@ -1238,15 +1256,6 @@ fn mesh_pipeline(
     }
 }
 
-/// The bytes of shader code (none for an absent stage).
-fn code_bytes(code: &D3D12_SHADER_BYTECODE) -> Vec<u8> {
-    if code.pShaderBytecode.is_null() {
-        return Vec::new();
-    }
-    // SAFETY: a translation's own bytes, alive while its shader is.
-    unsafe { std::slice::from_raw_parts(code.pShaderBytecode.cast::<u8>(), code.BytecodeLength) }.to_vec()
-}
-
 fn root_signature(
     device: &ID3D12Device,
     params: &[D3D12_ROOT_PARAMETER1],
@@ -1291,5 +1300,31 @@ fn root_signature(
         let bytes =
             std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize());
         Ok((device.CreateRootSignature(0, bytes)?, bytes.to_vec()))
+    }
+}
+
+#[cfg(test)]
+mod optimization_tests {
+    use super::*;
+    use windows::core::Interface;
+
+    #[test]
+    #[ignore = "requires a D3D12 adapter; uses no game files"]
+    fn cached_roots_match_serialized_layout_on_device() {
+        let mut device = None;
+        // SAFETY: valid output pointer, no adapter selects the default adapter.
+        unsafe { D3D12CreateDevice(None, windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0, &mut device) }.unwrap();
+        let device: ID3D12Device = device.unwrap();
+        let direct = root_signature(&device, &[], &[], true).unwrap();
+        let a = super::super::root_cache::get(&device, &[], &[], true,
+            || root_signature(&device, &[], &[], true)).unwrap();
+        let b = super::super::root_cache::get(&device, &[], &[], true,
+            || panic!("same layout must reuse the root")).unwrap();
+        assert_eq!(a.0.as_raw(), b.0.as_raw());
+        assert!(Arc::ptr_eq(&a.1, &b.1));
+        assert_eq!(direct.1.as_slice(), &*a.1);
+        let graphics = super::super::root_cache::get(&device, &[], &[], false,
+            || root_signature(&device, &[], &[], false)).unwrap();
+        assert_ne!(&*a.1, &*graphics.1);
     }
 }

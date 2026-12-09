@@ -349,6 +349,7 @@ type QueueRef = *const Instance<Queue>;
 
 /// Every queue's requests, run by a pool of workers.
 struct Scheduler {
+    parked: Condvar,
     lanes: Mutex<Lanes>,
     /// Requests to start, or staging space freed.
     work: Condvar,
@@ -428,6 +429,7 @@ fn scheduler() -> Option<&'static Scheduler> {
     let scheduler = SCHEDULER
         .get_or_init(|| {
             Some(Scheduler {
+                parked: Condvar::new(),
                 lanes: Mutex::new(Lanes {
                     lanes: HashMap::new(),
                     destinations: Default::default(),
@@ -453,11 +455,15 @@ fn scheduler() -> Option<&'static Scheduler> {
             .and_then(|s| s.trim().parse::<usize>().ok())
             .map(|n| n.clamp(1, 64))
             .unwrap_or(default_workers);
+        let play = larp_core::worker_budget::limit(default_workers, workers,
+            std::env::var("LARP_DSTORAGE_PLAY_WORKERS").ok().as_deref());
+        tracing::info!(workers, gameplay_workers = play, balanced = larp_core::worker_budget::enabled(),
+            "dstorage: worker budgets");
         let started = (0..workers)
             .filter(|i| {
                 std::thread::Builder::new()
                     .name(format!("dstorage {i}"))
-                    .spawn(|| work(scheduler))
+                    .spawn(move || work(scheduler, play))
                     .is_ok()
             })
             .count();
@@ -494,9 +500,16 @@ fn depth_now() -> (usize, usize) {
 }
 
 /// A worker: runs the next read of the most deserving queue.
-fn work(scheduler: &'static Scheduler) {
+fn work(scheduler: &'static Scheduler, play: usize) {
+    static NEXT_RANK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let index = NEXT_RANK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut lanes = scheduler.lock();
     loop {
+        if larp_core::worker_budget::gameplay() && index >= play {
+            lanes = scheduler.parked.wait_timeout(lanes, std::time::Duration::from_millis(100))
+                .unwrap_or_else(|e| e.into_inner()).0;
+            continue;
+        }
         let Some(mut job) = lanes.start() else {
             lanes = scheduler.work.wait(lanes).unwrap_or_else(|e| e.into_inner());
             continue;

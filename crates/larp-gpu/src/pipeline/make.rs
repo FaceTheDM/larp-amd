@@ -520,6 +520,8 @@ fn raise_maker(p: &Pending) {
 /// What a pipeline worker makes ([`role`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Role {
+    /// Retain an inactive worker for the next loading phase.
+    Park,
     /// Anything queued.
     Any,
     /// What the title asks for, and the first lane: not the rest.
@@ -1269,6 +1271,9 @@ static AT_PHASES: AtomicBool = AtomicBool::new(false);
 /// With a `drawn` hold ([`hold_drawn`]) only the first lane is waited for
 /// ([`FIRST_WAITING`]); the rest goes on being made beside the world.
 pub fn wait_until_all_made() {
+    let _loading = larp_core::worker_budget::loading();
+    AVAILABLE.notify_all();
+    PARKED.notify_all();
     let began = Instant::now();
     let drawn = hold_drawn();
     let counted = if drawn { &FIRST_WAITING } else { &WAITING };
@@ -1359,6 +1364,8 @@ fn progress() {
                 let since = *empty_since.get_or_insert_with(Instant::now);
                 if hold && LISTED_QUEUED.load(Ordering::Relaxed) && since.elapsed() >= HOLD_EMPTY {
                     HOLD.store(false, Ordering::Relaxed);
+                    larp_core::worker_budget::gameplay_started();
+                    AVAILABLE.notify_all();
                     if drawn {
                         {
                             // Under the queue's lock, then every worker
@@ -1584,6 +1591,8 @@ impl Queue {
 
 static QUEUE: Mutex<Queue> = Mutex::new(Queue::new());
 static AVAILABLE: Condvar = Condvar::new();
+// Parked workers do not wake for every queued job during gameplay.
+static PARKED: Condvar = Condvar::new();
 
 /// Queues `p`, or puts it ahead of the queued for a draw that asks. Queue
 /// changes and worker claims happen under the same lock.
@@ -1610,7 +1619,7 @@ fn start(p: &Arc<Pending>, priority: u8) {
         }
         // After a `drawn` hold not every worker makes everything ([`role`]):
         // one woken that may not take this would leave it waiting.
-        if DRAWN_RELEASED.load(Ordering::Relaxed) {
+        if DRAWN_RELEASED.load(Ordering::Relaxed) || larp_core::worker_budget::gameplay() {
             AVAILABLE.notify_all();
         } else {
             AVAILABLE.notify_one();
@@ -1623,15 +1632,45 @@ fn start(p: &Arc<Pending>, priority: u8) {
 fn next(index: usize, workers: usize) -> Option<(Arc<Pending>, bool)> {
     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     loop {
-        let role = role(index, workers, background_workers(), DRAWN_RELEASED.load(Ordering::Relaxed));
+        let drawn = DRAWN_RELEASED.load(Ordering::Relaxed);
+        let role = if larp_core::worker_budget::enabled() {
+            if larp_core::worker_budget::gameplay() {
+                let active = play_workers(workers).min(if drawn { background_workers() + 1 } else { workers });
+                play_role(index, active)
+            } else { Role::Any }
+        } else { role(index, workers, background_workers(), drawn) };
         if role == Role::Leave {
             return None;
+        }
+        if role == Role::Park {
+            // Timed recheck also observes a loading scope opened without a
+            // queued job. No permit is held while a worker sleeps.
+            queue = PARKED.wait_timeout(queue, Duration::from_millis(100))
+                .unwrap_or_else(|e| e.into_inner()).0;
+            continue;
         }
         if let Some(job) = queue.pop(role == Role::Any) {
             return Some(job);
         }
         queue = AVAILABLE.wait(queue).unwrap_or_else(|e| e.into_inner());
     }
+}
+
+fn play_workers(workers: usize) -> usize {
+    static COUNT: OnceLock<usize> = OnceLock::new();
+    *COUNT.get_or_init(|| {
+        let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let value = std::env::var("LARP_PIPELINE_PLAY_WORKERS").ok();
+        let active = larp_core::worker_budget::limit(logical, workers, value.as_deref());
+        tracing::info!(active, pool = workers, "pipeline workers: gameplay budget (others park until loading)");
+        active
+    })
+}
+
+fn play_role(index: usize, active: usize) -> Role {
+    if index >= active { Role::Park }
+    else if index == 0 && active > 1 { Role::Foreground }
+    else { Role::Any }
 }
 
 /// How many workers make pipelines: three quarters of the logical
@@ -1670,6 +1709,7 @@ fn worker_count() -> usize {
 /// Starts the workers ([`worker_count`]) on first use.
 fn workers() -> bool {
     static RUNNING: OnceLock<bool> = OnceLock::new();
+    static NEXT_RANK: AtomicUsize = AtomicUsize::new(0);
     *RUNNING.get_or_init(|| {
         let mut running = false;
         let workers = worker_count();
@@ -1677,6 +1717,9 @@ fn workers() -> bool {
             let spawned = std::thread::Builder::new()
                 .name(format!("larp-pipelines-{i}"))
                 .spawn(move || {
+                    // Assign ranks only to threads that actually started; a
+                    // failed low-index spawn must not remove the active lane.
+                    let rank = NEXT_RANK.fetch_add(1, Ordering::Relaxed);
                     use windows::Win32::System::Threading::{
                         GetCurrentThread, GetCurrentThreadId, OpenThread, SetThreadPriority,
                         THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_LOWEST, THREAD_SET_LIMITED_INFORMATION,
@@ -1701,7 +1744,8 @@ fn workers() -> bool {
                     let mut lowest = Some(false);
                     loop {
                         let asked = Instant::now();
-                        let Some((p, of_rest)) = next(i, workers) else {
+                        let schedule_index = if larp_core::worker_budget::enabled() { rank } else { i };
+                        let Some((p, of_rest)) = next(schedule_index, workers) else {
                             WORKERS.fetch_sub(1, Ordering::Relaxed);
                             tracing::debug!(worker = i, "host pipeline workers: one ends after the drawn hold");
                             return;
@@ -1929,6 +1973,15 @@ fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn gameplay_workers_park_and_keep_a_foreground_lane() {
+        assert_eq!(super::play_role(0, 1), super::Role::Any);
+        assert_eq!(super::play_role(0, 8), super::Role::Foreground);
+        assert_eq!(super::play_role(7, 8), super::Role::Any);
+        assert_eq!(super::play_role(8, 8), super::Role::Park);
+        // Reactivating a parked worker for a larger loading pool is allowed.
+        assert_eq!(super::play_role(8, 32), super::Role::Any);
+    }
     use super::*;
 
     #[test]
