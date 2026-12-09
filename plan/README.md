@@ -122,6 +122,7 @@ Gate: improved p95/p99 frame times or startup throughput without slower streamin
 
 ### Visual bug report: pixelated lighting with forced ultrawide (2026-12-09)
 
+- Consider 5120x1440 (32:9) as a future optimization target for lighting quality and frame rate. The user is happy to switch to 2560x1440 (16:9) for the comparison. Repeat the same scene and camera position with the same DLSS, frame generation and pipeline wait settings. Compare the door and wall lighting and the real frame rate. Any difference will reflect the combined change in pixel count and aspect ratio.
 - User reports forcing **5440x1440** ultrawide and seeing pixelated lighting. The attached indoor scene shows coarse, block-shaped shading on the blue door and speckled lighting across the door, adjacent walls, and character. This is a reported rendering defect; its cause is unconfirmed.
 - The original release runtime's settings file read when recording this report says **5120x1440**, DLSS Balanced, DLSS 2x frame generation, Reflex on, and full texture detail. Preserve the user's reported 5440x1440 separately: the effective output and internal rendering resolutions at screenshot time have not been verified.
 - Session context: original runtime `D:\GTA6\runtime\amd-4.6.1`, packaged release `amd-4.6.1` / `42f2cf5`, RTX 4090. The NVIDIA shader-heap profile was verified at 2048 MiB before this launch. This is not yet a reproduction on the development executable or evidence of a regression from its optimizations.
